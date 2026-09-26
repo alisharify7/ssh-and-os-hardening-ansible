@@ -1,0 +1,11 @@
+---
+- name: harden os and ssh on servers 
+  hosts: all
+  become: yes
+  connection: ssh
+  gather_facts: yes
+  roles:
+#    - os_hardening
+    - ssh_hardening
+
+
