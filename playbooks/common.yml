@@ -1,0 +1,9 @@
+---
+# Set DNS and the APT mirror, upgrade packages, add security extras, run Lynis.
+- name: Configure DNS, APT mirror and system upgrade
+  hosts: all
+  become: true
+  connection: ssh
+  gather_facts: true
+  roles:
+    - common

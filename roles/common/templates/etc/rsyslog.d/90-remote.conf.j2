@@ -1,0 +1,14 @@
+# Managed by Ansible (prep common role).
+{% if inventory_hostname == security_syslog_server_host %}
+# This host is the log server: receive syslog over UDP and keep one file per sender.
+module(load="imudp")
+input(type="imudp" port="{{ security_syslog_port }}")
+template(name="RemoteHost" type="string" string="/var/log/remote/%HOSTNAME%.log")
+if $fromhost-ip != '127.0.0.1' then {
+  action(type="omfile" dynaFile="RemoteHost")
+  stop
+}
+{% else %}
+# Send a copy of every log line to the log server (Lynis LOGG-2154).
+*.* @{{ hostvars[security_syslog_server_host].ip | default(hostvars[security_syslog_server_host].ansible_host) }}:{{ security_syslog_port }}
+{% endif %}

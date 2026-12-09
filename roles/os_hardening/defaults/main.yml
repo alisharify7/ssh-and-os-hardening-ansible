@@ -1,6 +1,17 @@
 ---
+
+# os related packages for better hardening
+lynis_recommendations:
+  install: true
+  configs:
+    - apt-show-versions
+    - libpam-tmpdir
+    - apt-listchanges
+    - debsums
+
 os_env_user_paths: [/usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin, /bin]
 os_env_extra_user_paths: []
+os_auth_pw_min_age: 1 # Lynis AUTH-9286
 os_auth_pw_max_age: 60
 os_auth_pw_warn_age: 7
 os_auth_pw_remember: 5 # Specify how many used passwords are record
@@ -66,7 +77,7 @@ ufw_ipt_sysctl: ""
 # Default ufw variables
 ufw_default_input_policy: DROP
 ufw_default_output_policy: ACCEPT
-ufw_default_forward_policy: DROP
+ufw_default_forward_policy: ACCEPT # Kubernetes pod traffic is routed through the node
 ufw_default_application_policy: SKIP
 ufw_manage_builtins: "no"
 ufw_ipt_modules: nf_conntrack_ftp nf_nat_ftp nf_conntrack_netbios_ns
@@ -84,9 +95,13 @@ sysctl_config:
 
   # For more info on the following settings see: https://www.kernel.org/doc/html/latest/admin-guide/sysctl/fs.html
   # Restrict FIFO special device creation behavior
-  fs.protected_fifos: 1
+  fs.protected_fifos: 2
   # Restrict regular files creation behavior
   fs.protected_regular: 2
+
+  # Lynis KRNL-6000: only root may load TTY line disciplines; harden the BPF JIT.
+  dev.tty.ldisc_autoload: 0
+  net.core.bpf_jit_harden: 2
 
   # Prevent core dumps with SUID. These are usually only
   # needed by developers and may contain sensitive information. | sysctl-31
@@ -170,7 +185,8 @@ sysctl_config:
   # Setting the flag to 0 ensures that a system with multiple interfaces (for example, a hard
   # proxy), will never be able to forward packets, and therefore, never serve as a router.
   # | sysctl-01 | sysctl-19
-  net.ipv4.ip_forward: 0
+  net.ipv4.ip_forward: 1 
+  # for Kuberbetes
   net.ipv6.conf.all.forwarding: 0
 
   # Enable RFC-recommended source validation feature.

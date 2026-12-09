@@ -1,0 +1,10 @@
+---
+- name: Hardening Os roles
+  hosts: all 
+  become: true
+  connection: ssh
+  gather_facts: true
+  roles:
+    - common
+    - os_hardening
+  

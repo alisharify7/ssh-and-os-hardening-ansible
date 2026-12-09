@@ -1,0 +1,55 @@
+---
+- name: Install Lynis
+  ansible.builtin.apt:
+    name: lynis
+    state: present
+
+- name: Look up the report user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ lynis_report_user }}"
+
+- name: Set report paths
+  ansible.builtin.set_fact:
+    lynis_runtime_path: "{{ ansible_facts.getent_passwd[lynis_report_user][4] }}/{{ lynis_runtime_file }}"
+    lynis_init_path: "{{ ansible_facts.getent_passwd[lynis_report_user][4] }}/{{ lynis_report_file }}"
+
+# Skip only checks that can't apply here (see lynis_skip_tests in defaults).
+- name: Configure Lynis custom profile
+  ansible.builtin.copy:
+    dest: /etc/lynis/custom.prf
+    content: |
+      # Managed by Ansible (prep common role).
+      {% for test in lynis_skip_tests %}
+      skip-test={{ test }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0640"
+
+# Runs on every play: the runtime report always holds the latest audit.
+- name: Run Lynis audit
+  ansible.builtin.shell: >
+    lynis audit system --quick --no-colors > "{{ lynis_runtime_path }}" 2>&1
+  changed_when: true
+
+# force: false copies only when the init report is missing, so it keeps the first audit.
+- name: Keep the first audit as the init report
+  ansible.builtin.copy:
+    src: "{{ lynis_runtime_path }}"
+    dest: "{{ lynis_init_path }}"
+    remote_src: true
+    force: false
+    owner: "{{ lynis_report_user }}"
+    group: "{{ lynis_report_user }}"
+    mode: "0600"
+  when: not ansible_check_mode
+
+# 0600: the reports list the server's weak points.
+- name: Give the runtime report to the user
+  ansible.builtin.file:
+    path: "{{ lynis_runtime_path }}"
+    owner: "{{ lynis_report_user }}"
+    group: "{{ lynis_report_user }}"
+    mode: "0600"
+  when: not ansible_check_mode

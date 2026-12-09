@@ -1,0 +1,73 @@
+# /etc/fail2ban/jail.local
+#
+# Production-grade Fail2Ban configuration.
+# This file overrides settings in /etc/fail2ban/jail.conf.
+#
+
+[DEFAULT]
+#
+# "ignoreip" can be an IP address, a CIDR mask or a DNS host. Fail2ban will not
+# ban a host which matches an address in this list. Several addresses can be
+# defined using space (and/or comma) separator.
+# Add your trusted management IPs here to prevent locking yourself out.
+ignoreip = {{ fail2_ban.configs.ignoreip }}
+#
+# "bantime" is the number of seconds that a host is banned.
+# Production recommendation: 1 day (86400s) or longer for public-facing services.
+bantime = {{ fail2_ban.configs.bantime }}
+
+#
+# A host is banned if it has generated "maxretry" during the last "findtime"
+# seconds.
+findtime = {{ fail2_ban.configs.findtime }}
+
+#
+# "maxretry" is the number of failures before a host gets banned.
+# A lower number is more aggressive. 3-5 is a common production range.
+maxretry = {{ fail2_ban.configs.maxretry }}
+
+#
+# "banaction" is the action used to ban hosts.
+# Use "nftables" for modern systems, or "ufw" if you use UFW.
+# On RHEL/CentOS with firewalld, use "firewallcmd-rich-rules".
+banaction = nftables
+banaction_allports = nftables[type=allports]
+
+
+{% if fail2_ban.email_notifications.enabled %}
+
+    # Email notifications (optional but recommended for production).
+    # Requires a working MTA (like Postfix) on the server.
+    destemail = {{ fail2_ban.email_notifications.destemail }}
+    sender = {{ fail2_ban.email_notifications.sender }}
+    action = {{ fail2_ban.email_notifications.action }}
+
+{% endif %}
+
+#
+# Use a custom chain name to avoid conflicts with other firewall managers.
+# This is generally not needed unless you have a specific conflict.
+#chain = INPUT
+
+[sshd]
+enabled = true
+port = ssh
+filter = sshd
+# The log path varies by distribution.
+# Debian/Ubuntu:
+logpath = /var/log/auth.log
+# RHEL/CentOS/Fedora:
+#logpath = /var/log/secure
+maxretry = {{ fail2_ban.configs.maxretry }}
+bantime = {{ fail2_ban.configs.bantime }}
+
+[recidive]
+# This jail monitors the Fail2Ban log itself to catch repeat offenders.
+# If an IP gets banned multiple times in a longer window, it's banned for
+# a much longer duration.
+enabled = true
+logpath = /var/log/fail2ban.log
+banaction = %(banaction_allports)s
+bantime = {{ fail2_ban.configs.bantime }}
+findtime = {{ fail2_ban.configs.findtime }}
+maxretry = 3

@@ -1,0 +1,28 @@
+---
+- name: Update APT cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ cache_valid_time }}"
+
+- name: Upgrade system packages
+  ansible.builtin.apt:
+    upgrade: "yes"
+
+- name: Check if reboot is required
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_required_file
+
+- name: Ask whether to reboot
+  ansible.builtin.pause:
+    prompt: "A reboot is required on {{ inventory_hostname }}. Reboot now? (yes/no) default(yes)"
+  register: reboot_answer
+  when: reboot_required_file.stat.exists
+
+- name: Reboot the VM if confirmed
+  ansible.builtin.reboot:
+    msg: "Reboot initiated by Ansible for Ubuntu updates"
+    reboot_timeout: "{{ reboot_timeout }}"
+  when:
+    - reboot_required_file.stat.exists
+    - (reboot_answer.user_input | default('') | lower) in ['yes', 'y', '']

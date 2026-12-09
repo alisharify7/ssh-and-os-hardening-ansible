@@ -1,0 +1,48 @@
+---
+# DNS first: a private mirror host may only resolve through your DNS server.
+- name: Include DNS tasks
+  ansible.builtin.include_tasks:
+    file: dns.yml
+    apply:
+      become: true
+      tags: [common, dns]
+  tags: [common, dns]
+
+- name: Include APT mirror tasks
+  ansible.builtin.include_tasks:
+    file: mirror.yml
+    apply:
+      become: true
+      tags: [common, apt_mirror]
+  when: apt_mirror_enabled | bool
+  tags: [common, apt_mirror]
+
+# After the mirror so packages come from the configured mirror.
+- name: Include system upgrade tasks
+  ansible.builtin.include_tasks:
+    file: upgrade.yml
+    apply:
+      become: true
+      tags: [common, upgrade_system]
+  when: upgrade_system_enabled | bool
+  tags: [common, upgrade_system]
+
+# Extra hardening Lynis checks for, before the audit runs.
+- name: Include security extras tasks
+  ansible.builtin.include_tasks:
+    file: security_extras.yml
+    apply:
+      become: true
+      tags: [common, security_extras]
+  when: security_extras_enabled | bool
+  tags: [common, security_extras]
+
+# Last: baseline audit of the server before hardening.
+- name: Include Lynis audit tasks
+  ansible.builtin.include_tasks:
+    file: lynis.yml
+    apply:
+      become: true
+      tags: [common, lynis]
+  when: lynis_enabled | bool
+  tags: [common, lynis]

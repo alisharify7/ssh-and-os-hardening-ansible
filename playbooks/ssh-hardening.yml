@@ -1,0 +1,8 @@
+---
+- name: Hardening SSH service and configs
+  hosts: all 
+  become: true
+  connection: ssh
+  gather_facts: true
+  roles:
+    - ssh_hardening

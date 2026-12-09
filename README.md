@@ -101,12 +101,18 @@ DevSec Hardening Collection
 │   └── ...
 │
 ├── playbooks/
-│   └── ...
+│   ├── hardening.yml       # common + os_hardening + ssh_hardening
+│   ├── common.yml          # baseline only (DNS, mirror, upgrade, extras, Lynis)
+│   ├── os-hardening.yml    # common + os_hardening
+│   └── ssh-hardening.yml   # ssh_hardening only
 │
 ├── roles/
-│   └── ...
+│   ├── common/             # baseline + Lynis audit (see roles/common/README.md)
+│   ├── os_hardening/
+│   └── ssh_hardening/
 │
-├── requirements.txt
+├── requirements.txt        # Python packages (pip)
+├── requirements.yml        # Ansible collections (ansible-galaxy)
 ├── ansible.cfg
 ├── LICENSE
 └── README.md
@@ -151,8 +157,11 @@ Defines the Ansible dependencies required by the project.
 Install them with:
 
 ```bash
-ansible-galaxy install -r requirements.txt
+pip install -r requirements.txt
+ansible-galaxy collection install -r requirements.yml
 ```
+
+The roles use modules from `ansible.posix`, `community.general` and `community.crypto`. A full `ansible` install already includes them; with only `ansible-core` the playbooks fail with `couldn't resolve module/action 'ansible.posix.mount'`.
 
 ---
 
@@ -250,6 +259,13 @@ Depending on the configured variables, the hardening configuration can enforce p
 * Restrict SSH forwarding/tunneling
 * Harden SSH client configuration
 
+Defaults in this repository (`roles/ssh_hardening/defaults/main.yml`):
+
+* sshd listens on port **`9922`** (`ssh_server_ports`)
+* `fail2ban` is installed with a `jail.local` for sshd
+* `ClientAliveCountMax 2`, `PrintLastLog yes`
+* A pre-login warning banner (`ssh_banner`, `ssh_banner_company_name`)
+
 The exact configuration should always be reviewed before applying it to production.
 
 ---
@@ -269,37 +285,73 @@ Depending on the enabled configuration, this can include areas such as:
 * Audit-related configuration
 * Security-related sysctl settings
 
+Changes in this repository on top of the DevSec defaults:
+
+* Installs the packages Lynis recommends: `apt-show-versions`, `libpam-tmpdir`, `apt-listchanges`, `debsums`
+* `PASS_MIN_DAYS` in `/etc/login.defs` (`os_auth_pw_min_age: 1`)
+* Stricter sysctl: `fs.protected_fifos: 2`, `dev.tty.ldisc_autoload: 0`, `net.core.bpf_jit_harden: 2`
+* `ufw_default_forward_policy: ACCEPT`, so routed container/Kubernetes traffic keeps working
+* No APT mirror task here: the `common` role owns the APT sources
+
 The DevSec Hardening project is continuously updated as operating systems and security recommendations evolve, so keeping the underlying collection updated is important.
+
+---
+
+## 🧰 Common Baseline & Lynis Audit
+
+`playbooks/hardening.yml` runs the `common` role first, then `os_hardening` and `ssh_hardening`. Each step in `common` has an on/off flag in `roles/common/defaults/main.yml`:
+
+| Step | Flag | What it does |
+|------|------|--------------|
+| DNS | `dns_enabled` | Points `systemd-resolved` at `dns_server_ip` |
+| APT mirror | `apt_mirror_enabled` | Writes deb822 `ubuntu.sources` for `apt_mirror` and refreshes the cache |
+| Upgrade | `upgrade_system_enabled` | `apt upgrade`, then asks before rebooting if one is needed |
+| Security extras | `security_extras_enabled` | `acct`, `sysstat`, AIDE (SHA512), `rkhunter`, `unattended-upgrades`, audit rules, legal banner, USB storage blocked, compilers root-only, leftover package configs purged, optional remote syslog and `ufw` firewall |
+| Lynis | `lynis_enabled` | Installs Lynis and runs `lynis audit system` |
+
+Lynis writes two reports in the login user's home:
+
+* `init-lynis-first-boot.txt` (`lynis_report_file`) — the first audit, kept as the baseline
+* `runtime-lynis.txt` (`lynis_runtime_file`) — replaced on every run
+
+Checks that cannot apply to a host (for example IP forwarding on Kubernetes nodes) are skipped through `lynis_skip_tests`, each with its reason.
+
+Before the first run, set these for your environment: `apt_mirror`, `dns_server_ip`, `security_firewall_allowed_networks`, `security_ssh_port` (must match `ssh_server_ports`) and `security_syslog_server_host`.
+
+> `ssh_hardening` moves sshd to port `9922` by default. Update your inventory or `~/.ssh/config` after the first run.
 
 ---
 
 ## ▶️ Running the Playbooks
 
+`ansible.cfg` already points at `inventory/main.yml`, so `-i` is optional.
+
 Before applying any changes, inspect the playbook:
 
 ```bash
-ansible-playbook \
-  -i inventory/hosts.yml \
-  playbooks/hardening.yml \
-  --check
+ansible-playbook playbooks/hardening.yml --check
 ```
 
-For a specific server:
+For a specific server or group:
 
 ```bash
-ansible-playbook \
-  -i inventory/hosts.yml \
-  playbooks/hardening.yml \
-  --limit server01
+ansible-playbook playbooks/hardening.yml --limit server01
+ansible-playbook playbooks/hardening.yml --limit linux
 ```
 
-For a specific group:
+Run only one part:
 
 ```bash
-ansible-playbook \
-  -i inventory/hosts.yml \
-  playbooks/hardening.yml \
-  --limit linux
+ansible-playbook playbooks/common.yml           # baseline + Lynis only
+ansible-playbook playbooks/ssh-hardening.yml    # SSH only
+ansible-playbook playbooks/hardening.yml --tags lynis            # re-run the Lynis audit
+ansible-playbook playbooks/hardening.yml -e upgrade_system_enabled=false -e lynis_enabled=false
+```
+
+Check the Lynis score afterwards:
+
+```bash
+ansible all -m shell -a 'grep "Hardening index" ~/runtime-lynis.txt'
 ```
 
 ---
@@ -321,6 +373,8 @@ ssh user@server
 ### 2. Keep your existing SSH session open
 
 Do not close your current administrative session until you have confirmed that the new configuration works.
+
+After the first run sshd moves to port `9922`. Connect with `ssh -p 9922 user@server`, and set `ansible_port: 9922` in your inventory (or `Port 9922` in `~/.ssh/config`). If you enable the firewall (`security_firewall_enabled`), make sure `security_ssh_port` matches `ssh_server_ports`.
 
 ### 3. Test against one server first
 
@@ -402,7 +456,14 @@ ssh_password_authentication: false
 
 # Network
 ssh_server_ports:
-  - 22
+  - "9922"
+
+# Baseline (roles/common/defaults/main.yml)
+apt_mirror: http://archive.ubuntu.com/ubuntu/
+dns_enabled: false
+security_firewall_enabled: false
+security_remote_syslog_enabled: false
+lynis_skip_tests: []
 ```
 
 The exact variables depend on the DevSec Hardening role version being used.
@@ -418,16 +479,18 @@ The playbooks are designed to be **idempotent**.
 Running the same playbook multiple times should not continuously modify the system when the desired configuration has already been applied.
 
 ```bash
-ansible-playbook -i inventory/hosts.yml playbooks/hardening.yml
+ansible-playbook playbooks/hardening.yml
 ```
 
 Run it again:
 
 ```bash
-ansible-playbook -i inventory/hosts.yml playbooks/hardening.yml
+ansible-playbook playbooks/hardening.yml
 ```
 
 The second run should report significantly fewer changes when the system is already in the desired state.
+
+Exception: the Lynis audit runs on every play and always reports `changed`, because it rewrites `runtime-lynis.txt`. The AIDE database is built only once (`/var/lib/aide/aide.db`).
 
 ---
 

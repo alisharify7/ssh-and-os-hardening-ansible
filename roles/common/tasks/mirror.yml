@@ -1,0 +1,19 @@
+---
+- name: Configure Ubuntu APT mirror (deb822)
+  ansible.builtin.template:
+    src: etc/apt/sources.list.d/sources.source.j2
+    dest: "/etc/apt/sources.list.d/{{ apt_repository.name }}.sources"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: "{{ apt_backup_old_sources | bool }}"
+  loop: "{{ apt_mirror_repositories }}"
+  loop_control:
+    loop_var: apt_repository
+    label: "{{ apt_repository.name }}"
+  register: apt_mirror_sources
+
+- name: Refresh APT cache when mirror files change
+  ansible.builtin.apt:
+    update_cache: true
+  when: apt_mirror_sources is changed

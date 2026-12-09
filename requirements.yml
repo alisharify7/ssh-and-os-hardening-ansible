@@ -1,0 +1,6 @@
+---
+# Collections used by the roles: ansible-galaxy collection install -r requirements.yml
+collections:
+  - name: ansible.posix
+  - name: community.general
+  - name: community.crypto

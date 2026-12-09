@@ -1,0 +1,172 @@
+---
+# Extra packages Lynis looks for. No recommends: rkhunter would pull in a mail server.
+- name: Install security tools
+  ansible.builtin.apt:
+    name: "{{ security_extra_packages }}"
+    state: present
+    install_recommends: false
+
+- name: Enable sysstat data collection (Lynis ACCT-9626)
+  ansible.builtin.lineinfile:
+    path: /etc/default/sysstat
+    regexp: '^ENABLED='
+    line: 'ENABLED="true"'
+
+- name: Enable accounting and time sync services (Lynis ACCT-9622, ACCT-9626, TIME-3104)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [acct, sysstat, systemd-timesyncd]
+
+# Lynis only accepts sha256/sha512 here (Ubuntu ships "Checksums = H").
+- name: Use SHA512 checksums in AIDE (Lynis FINT-4402)
+  ansible.builtin.lineinfile:
+    path: /etc/aide/aide.conf
+    regexp: '^Checksums\s*='
+    line: Checksums = sha512
+
+# Runs once: building the AIDE database takes a few minutes.
+- name: Initialise the AIDE database (Lynis FINT-4350)
+  ansible.builtin.command: aideinit --yes --force
+  args:
+    creates: /var/lib/aide/aide.db
+
+- name: Add basic audit rules (Lynis ACCT-9630)
+  ansible.builtin.template:
+    src: etc/audit/rules.d/hardening.rules.j2
+    dest: /etc/audit/rules.d/hardening.rules
+    owner: root
+    group: root
+    mode: "0640"
+  register: audit_rules
+
+- name: Load audit rules
+  ansible.builtin.command: augenrules --load
+  when: audit_rules is changed
+
+- name: Add legal banner for network logins (Lynis BANN-7130)
+  ansible.builtin.copy:
+    dest: /etc/issue.net
+    content: "{{ security_issue_net_text }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Block USB storage driver (Lynis USB-1000)
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/usb-storage.conf
+    content: |
+      # Managed by Ansible (prep common role).
+      install usb-storage /bin/true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Find removed packages that left config behind (Lynis PKGS-7346)
+  ansible.builtin.shell: dpkg -l | awk '/^rc/ { print $2 }'
+  register: leftover_packages
+  changed_when: false
+
+- name: Purge leftover package config
+  ansible.builtin.command: dpkg --purge {{ leftover_packages.stdout_lines | join(' ') }}
+  when: leftover_packages.stdout_lines | length > 0
+
+# Only root may run compilers/assemblers (Lynis HRDN-7222). Re-applied each run, since upgrades reset it.
+- name: Find installed compilers
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ security_compilers }}"
+  register: compiler_files
+
+- name: Restrict compilers to root
+  ansible.builtin.file:
+    path: "{{ item.stat.lnk_source | default(item.item) }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop: "{{ compiler_files.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Check whether a vagrant user exists
+  ansible.builtin.getent:
+    database: passwd
+    key: vagrant
+    fail_key: false
+  when: security_remove_vagrant_password | bool
+
+# Vagrant boxes ship the public default password "vagrant"; Vagrant itself logs in with its key.
+# "*" means no password login at all (Lynis AUTH-9229, AUTH-9282). ssh keys still work.
+- name: Remove the vagrant user's default password
+  ansible.builtin.user:
+    name: vagrant
+    password: "*"
+  when:
+    - security_remove_vagrant_password | bool
+    - ansible_facts.getent_passwd.vagrant | default(none) is not none
+
+# Lynis NAME-4028 wants a DNS domain name for the host.
+- name: Give the host a domain name
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ inventory_hostname }}.{{ security_dns_domain }} {{ inventory_hostname }}"
+
+# rsyslog runs as the syslog user and can't create this directory itself.
+- name: Create the remote log directory on the log server
+  ansible.builtin.file:
+    path: /var/log/remote
+    state: directory
+    owner: syslog
+    group: adm
+    mode: "0750"
+  when:
+    - security_remote_syslog_enabled | bool
+    - inventory_hostname == security_syslog_server_host
+
+- name: Configure remote syslog (Lynis LOGG-2154)
+  ansible.builtin.template:
+    src: etc/rsyslog.d/90-remote.conf.j2
+    dest: /etc/rsyslog.d/90-remote.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: rsyslog_remote
+  when:
+    - security_remote_syslog_enabled | bool
+    - security_syslog_server_host in hostvars  # skip when the inventory has no log server
+
+- name: Restart rsyslog when its config changed
+  ansible.builtin.systemd_service:
+    name: rsyslog
+    state: restarted
+  when: rsyslog_remote is changed
+
+# Firewall (Lynis FIRE-4512). Allow rules first, enable last, so the ssh session is never cut.
+- name: Allow trusted networks
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+  loop: "{{ security_firewall_allowed_networks }}"
+  when: security_firewall_enabled | bool
+
+- name: Allow ssh from anywhere
+  community.general.ufw:
+    rule: allow
+    port: "{{ security_ssh_port | string }}"
+    proto: tcp
+  when: security_firewall_enabled | bool
+
+- name: Enable firewall (deny other incoming, route pod traffic)
+  community.general.ufw:
+    state: enabled
+    default: deny
+    direction: incoming
+  when: security_firewall_enabled | bool
+
+- name: Allow routed traffic for Kubernetes
+  community.general.ufw:
+    default: allow
+    direction: routed
+  when: security_firewall_enabled | bool

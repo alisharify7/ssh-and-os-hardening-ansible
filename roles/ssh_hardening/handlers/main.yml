@@ -5,3 +5,12 @@
     state: restarted
   when: ssh_server_enabled | bool
   become: true
+
+
+
+- name: restart fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted
+  when: fail2_ban.install | bool
+  become: true

@@ -1,0 +1,38 @@
+---
+- name: Create systemd-resolved configuration directory
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: dns_enabled | bool
+
+- name: Point systemd-resolved at the DNS server
+  ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/60-ansible-dns.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (prep common role).
+      [Resolve]
+      DNS=
+      DNS={{ dns_server_ip }}:{{ dns_server_port }}
+      Domains=~.
+  when: dns_enabled | bool
+  register: dns_config
+
+- name: Remove DNS configuration when disabled
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/60-ansible-dns.conf
+    state: absent
+  when: not (dns_enabled | bool)
+  register: dns_removed
+
+# Restart now, not in a handler: the mirror tasks need the new DNS right away.
+- name: Apply changed DNS configuration
+  ansible.builtin.systemd_service:
+    name: systemd-resolved
+    state: restarted
+  when: dns_config is changed or dns_removed is changed

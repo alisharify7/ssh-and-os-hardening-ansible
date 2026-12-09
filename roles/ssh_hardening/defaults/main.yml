@@ -1,5 +1,25 @@
 
 ---
+# install fail2bans
+
+fail2_ban:
+  install: true
+  configs: 
+    ignoreip: '127.0.0.1/8 ::1 10.0.0.0/8 192.168.0.0/16'
+    bantime: 3600
+    findtime: 600
+    maxretry: 3
+    banaction: nftables
+    banaction_allports: nftables[type=allports]
+
+  email_notifications:
+    enabled: false
+    destemail: root@localhost
+    sender: fail2ban@localhost
+    action: '%(action_mwl)s'
+
+
+
 
 # true if IPv6 is needed
 network_ipv6_enable: false # sshd + ssh
@@ -32,10 +52,10 @@ ssh_client_password_login: false # ssh
 ssh_server_password_login: false # sshd
 
 # ports on which ssh-server should listen
-ssh_server_ports: ["22"] # sshd
+ssh_server_ports: ["9922"] # sshd
 
 # port to which ssh-client should connect
-ssh_client_port: "22" # ssh
+ssh_client_port: "9922" # ssh
 
 # one or more ip addresses, to which ssh-server should listen to.
 # Default is empty, but should be configured for security reasons!
@@ -64,7 +84,7 @@ ssh_max_auth_retries: 3
 ssh_max_sessions: 2
 
 ssh_client_alive_interval: 300 # sshd
-ssh_client_alive_count: 3 # sshd
+ssh_client_alive_count: 2 # sshd (Lynis SSH-7408)
 
 # Allow SSH Tunnels
 ssh_permit_tunnel: "no"
@@ -78,7 +98,7 @@ ssh_permit_tunnel: "no"
 #     options: ['StrictHostKeyChecking no']
 ssh_remote_hosts: []
 # Set this to "without-password" or "yes" to allow root to login
-ssh_permit_root_login: "no" # sshd
+ssh_permit_root_login: "without-password" # sshd
 
 # false to disable TCP Forwarding. Set to 'yes', 'no', 'local', 'all' or 'remote'
 # to allow TCP Forwarding.
@@ -158,13 +178,13 @@ ssh_print_motd: false # sshd
 ssh_print_pam_motd: false # sshd
 
 # false to disable display of last login information
-ssh_print_last_log: false # sshd
+ssh_print_last_log: true # sshd (Lynis SSH-7408)
 
 # false to disable serving ssh warning banner before authentication is allowed
 ssh_banner: true # sshd
-ssh_banner_company_name: Devops
+ssh_banner_company_name: "Your Company"
 # path to file with ssh warning banner
-ssh_banner_path: /etc/issue.net
+ssh_banner_path: /etc/issue
 ssh_banner_text: |
   ==============================================================================
                           ⚠  AUTHORIZED ACCESS ONLY  ⚠

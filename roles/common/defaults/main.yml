@@ -1,0 +1,82 @@
+---
+# DNS: point systemd-resolved at your own DNS server (off by default).
+dns_enabled: false
+dns_server_ip: "1.1.1.1"
+dns_server_port: 53
+
+# APT mirror: write Ubuntu's sources from these URLs. Point them at your own mirror/proxy if you have one.
+# Defaults are Ubuntu's official mirrors; arm64 and other non-x86 CPUs use ubuntu-ports.
+apt_mirror_enabled: true
+apt_backup_old_sources: true
+apt_mirror_ports: "{{ ansible_facts['architecture'] not in ['x86_64', 'i386', 'amd64'] }}"
+apt_mirror: "{{ 'http://ports.ubuntu.com/ubuntu-ports/' if apt_mirror_ports | bool else 'http://archive.ubuntu.com/ubuntu/' }}"
+apt_mirror_security: "{{ 'http://ports.ubuntu.com/ubuntu-ports/' if apt_mirror_ports | bool else 'http://security.ubuntu.com/ubuntu/' }}"
+apt_mirror_components: [main, restricted, universe, multiverse]
+apt_mirror_keyring: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+# File names reuse ubuntu.sources so the stock file is overwritten, not duplicated.
+apt_mirror_repositories:
+  - name: ubuntu
+    uri: "{{ apt_mirror }}"
+    suites:
+      - "{{ ansible_facts['distribution_release'] }}"
+      - "{{ ansible_facts['distribution_release'] }}-updates"
+      - "{{ ansible_facts['distribution_release'] }}-backports"
+  - name: ubuntu-security
+    uri: "{{ apt_mirror_security }}"
+    suites:
+      - "{{ ansible_facts['distribution_release'] }}-security"
+
+# System upgrade: apt update + full package upgrade, then reboot prompt if needed.
+upgrade_system_enabled: true
+cache_valid_time: 3600
+reboot_timeout: 600
+
+# Lynis: audit every run into the runtime report; the init report keeps the first audit.
+lynis_enabled: true
+lynis_report_user: "{{ ansible_user | default('ubuntu', true) }}"
+lynis_report_file: init-lynis-first-boot.txt
+lynis_runtime_file: runtime-lynis.txt
+
+# Security extras: tools and settings Lynis checks for (see tasks/security_extras.yml).
+security_extras_enabled: true
+security_extra_packages:
+  - acct                 # process accounting
+  - sysstat              # system activity data
+  - aide                 # file integrity
+  - aide-common          # aideinit + /etc/aide config (only a Recommends of aide)
+  - rkhunter             # malware / rootkit scanner
+  - unattended-upgrades  # automatic security updates
+  - auditd
+security_issue_net_text: |
+  WARNING: This system is private and restricted to authorized users only.
+  Access is subject to the owner's security policy and terms of use.
+  All connections and activity are monitored, logged and recorded.
+  Unauthorized access is prohibited and may lead to legal and criminal penalties.
+  By continuing you consent to this monitoring.
+security_compilers: [/usr/bin/as, /usr/bin/cc, /usr/bin/gcc, /usr/bin/g++, /usr/bin/c++]
+# Vagrant boxes ship the public password "vagrant"; replace it with "*" (key-only login).
+security_remove_vagrant_password: false
+security_dns_domain: example.internal
+
+# Remote syslog: every host forwards to this inventory host, which stores /var/log/remote/<host>.log.
+security_remote_syslog_enabled: false
+security_syslog_server_host: ""  # inventory hostname of your log server
+security_syslog_port: 514
+
+# Firewall: deny incoming except these networks and ssh. Routed (pod) traffic stays allowed.
+security_firewall_enabled: false
+security_ssh_port: 9922  # keep in sync with ssh_server_ports
+security_firewall_allowed_networks:
+  - 10.0.0.0/8       # private networks; narrow these to your own subnets
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+# Lynis checks to skip: Kubernetes needs these values, or Lynis can't read deb822 sources.
+lynis_skip_tests:
+  - KRNL-6000:net.ipv4.conf.all.forwarding  # pod networking needs IP forwarding
+  - KRNL-6000:kernel.modules_disabled       # kubelet/containerd/CNI load kernel modules
+  - KRNL-6000:kernel.perf_event_paranoid    # Ubuntu's 4 is stricter than Lynis' expected 3
+  - PKGS-7388                               # false positive: ubuntu-security.sources is deb822
+  - DEB-0810                                # apt-listbugs is Debian-only, not in Ubuntu repos
+  - TOOL-5002                               # managed agentless by Ansible from the control node
+  - AUTH-9284                               # accounts locked on purpose (e.g. security_remove_vagrant_password)

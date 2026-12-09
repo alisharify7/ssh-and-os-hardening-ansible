@@ -1,0 +1,6 @@
+# Managed by Ansible: Ubuntu {{ ansible_facts['distribution_release'] }} APT sources
+Types: deb
+URIs: {{ apt_repository.uri }}
+Suites: {{ apt_repository.suites | join(' ') }}
+Components: {{ apt_mirror_components | join(' ') }}
+Signed-By: {{ apt_mirror_keyring }}

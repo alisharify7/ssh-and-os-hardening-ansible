@@ -3,5 +3,6 @@
   ansible.builtin.include_tasks: hardening.yml
   args:
     apply:
-      become: true
+      become: true 
+      # become root user for all tasks 
   when: ssh_hardening_enabled | bool

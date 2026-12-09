@@ -8,6 +8,29 @@
   loop_control:
     loop_var: pkg
 
+- name: Install fail2ban package(s)
+  ansible.builtin.package:
+    name: "fail2ban"
+    state: present
+  when: fail2_ban.install | bool
+
+
+- name: copy fail2ban config file(s)
+  ansible.builtin.template:
+    src: "etc/fail2ban/jail.local.j2"
+    dest: "/etc/fail2ban/jail.local"
+    owner: root
+    group: root
+    mode: '0644'
+  tags: 
+    - fail2ban
+    - always 
+    - copy
+  when: fail2_ban.install | bool  
+  notify:
+    - restart fail2ban
+
+
 # see https://github.com/dev-sec/ansible-collection-hardening/issues/763
 - name: Change Debian/Ubuntu systems so ssh starts traditionally instead of socket-activated
   ansible.builtin.include_tasks: disable-systemd-socket.yml
